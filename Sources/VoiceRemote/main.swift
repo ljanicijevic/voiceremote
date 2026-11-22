@@ -60,7 +60,7 @@ func runCLI() async -> Int32? {
 }
 
 if let i = args.firstIndex(of: "--snapshot-settings"), args.count > i + 1 {
-    SettingsSnapshot.run(to: args[i + 1])
+    SettingsSnapshot.run(to: args[i + 1], useDefaults: args.contains("--snapshot-defaults"))
     exit(0)
 }
 

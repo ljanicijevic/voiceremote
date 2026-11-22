@@ -93,6 +93,8 @@ The remote's firmware only streams its own microphone while Siri is physically h
 
 Open the menu bar icon → **Settings…** (⌘,):
 
+<p align="center"><img src="docs/settings.png" width="640" alt="VoiceRemote Settings window, General tab: connection status, dictation mode (Hold, Tap, Toggle), microphone, language, text insertion and sound options"></p>
+
 - **General:** connection status, dictation mode, microphone, language, how text is inserted, sounds, overlay, button timing, launch at login.
 - **Buttons:** tap / hold / double-tap actions for every button. Key combos can be typed or recorded with **Record**.
 - **Touchpad:** scroll or swipe-gesture mode, speeds, momentum, mouse mode, and edge-click actions.

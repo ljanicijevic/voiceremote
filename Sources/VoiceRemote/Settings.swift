@@ -701,20 +701,22 @@ struct VocabularyTab: View {
 
 /// `VoiceRemote --snapshot-settings <dir>`: renders each tab to PNG (own window only; no screen recording needed).
 enum SettingsSnapshot {
-    static func run(to dir: String) {
+    static func run(to dir: String, useDefaults: Bool) {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let store = ConfigStore()
         let model = SettingsModel(store: store)
+        if useDefaults { model.externalUpdate(ConfigStore.defaults) }   // in memory only; never saved
         let status = AppStatus()
         status.remoteConnected = true; status.captureConnected = true; status.accessibilityOK = true
         status.speechStatus = "en-US on-device"
         for tab in SettingsTab.allCases {
             let view = SettingsView(model: model, status: status, tab: tab,
-                                    appSelection: tab == .apps ? store.config.apps.keys.sorted().first : nil)
+                                    appSelection: tab == .apps ? model.config.apps.keys.sorted().first : nil)
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
             window.setContentSize(NSSize(width: 840, height: 680))
-            window.orderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)          // active appearance (coloured switches)
             RunLoop.main.run(until: Date().addingTimeInterval(1.2))
             guard let content = window.contentView, let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { continue }
             content.cacheDisplay(in: content.bounds, to: rep)
