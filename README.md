@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/icon.png" width="160" alt="VoiceRemote app icon: a black remote sending red and orange voice waves"></p>
+
 # VoiceRemote
 
 Turns a 1st-generation Apple TV Siri Remote (A1513, also A1962) into a vibe-coding remote for macOS:
