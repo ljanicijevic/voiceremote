@@ -141,6 +141,12 @@ If you change `Sources/voiceremote-capture`, re-run `sudo ./scripts/setup-captur
 
 Protocol self-checks: `swift run selftest`.
 
+The app icon is drawn in code by `scripts/make-icon.swift`, with no image assets. There are three colourways: `paper` (the one in use), `midnight` and `ember`. To regenerate `Resources/AppIcon.icns`:
+
+```bash
+swiftc -O scripts/make-icon.swift -o .build/make-icon && .build/make-icon paper --icns Resources/AppIcon.icns
+```
+
 ## Turning capture off / uninstalling
 
 ```bash
