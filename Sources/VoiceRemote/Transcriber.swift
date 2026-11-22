@@ -10,6 +10,12 @@ final class Transcriber {
 
     private let locale: Locale
     private let vocabulary: [String]
+    private let detectSpeech: Bool
+    private var detectorTask: Task<Void, Error>?
+    /// Voice activity from Apple's SpeechDetector, on the audio timeline: (start s, end s, speech?).
+    var onSpeechActivity: ((Double, Double, Bool) -> Void)?
+    /// Whether the speech detector is running (it is optional; tap mode falls back to loudness).
+    private(set) var detectorActive = false
     private var analyzer: SpeechAnalyzer?
     private var input: AsyncStream<AnalyzerInput>.Continuation?
     private var resultsTask: Task<Void, Error>?
@@ -21,9 +27,10 @@ final class Transcriber {
     private var pending: [AVAudioPCMBuffer] = []   // audio that arrives before the analyzer is ready
     var onUpdate: ((Update) -> Void)?
 
-    init(locale: Locale, vocabulary: [String]) {
+    init(locale: Locale, vocabulary: [String], detectSpeech: Bool = false) {
         self.locale = locale
         self.vocabulary = vocabulary
+        self.detectSpeech = detectSpeech
     }
 
     static func makeModule(locale: Locale) async -> SpeechTranscriber {
@@ -45,9 +52,26 @@ final class Transcriber {
     }
 
     func start() async throws {
+        if detectSpeech {
+            do { try await start(withDetector: true); return } catch {
+                Log.info("speech detector unavailable (\(error)); using loudness only")
+                resultsTask?.cancel(); detectorTask?.cancel()
+            }
+        }
+        try await start(withDetector: false)
+    }
+
+    private func start(withDetector: Bool) async throws {
         let module = await Self.makeModule(locale: locale)
-        let analyzer = SpeechAnalyzer(modules: [module])
-        let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module], considering: Self.remoteFormat)
+        var modules: [any SpeechModule] = [module]
+        var detector: SpeechDetector?
+        if withDetector {
+            let d = SpeechDetector(detectionOptions: .init(sensitivityLevel: .medium), reportResults: true)
+            detector = d
+            modules.append(d)
+        }
+        let analyzer = SpeechAnalyzer(modules: modules)
+        let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: modules, considering: Self.remoteFormat)
         if !vocabulary.isEmpty {
             let context = AnalysisContext()
             context.contextualStrings[.general] = vocabulary
@@ -65,7 +89,16 @@ final class Transcriber {
                 self.onUpdate?(update)
             }
         }
+        if let detector {
+            detectorTask = Task { [weak self] in
+                for try await r in detector.results {
+                    let start = r.range.start.seconds, end = (r.range.start + r.range.duration).seconds
+                    self?.onSpeechActivity?(start, end, r.speechDetected)
+                }
+            }
+        }
         try await analyzer.start(inputSequence: stream)
+        detectorActive = detector != nil
         let queued: [AVAudioPCMBuffer] = lock.withLock {
             self.analyzer = analyzer
             self.analyzerFormat = format
@@ -126,6 +159,7 @@ final class Transcriber {
         continuation?.finish()
         do { try await analyzer?.finalizeAndFinishThroughEndOfInput() } catch { Log.info("transcriber finalize: \(error)") }
         _ = try? await resultsTask?.value
+        detectorTask?.cancel()
         return lock.withLock { Self.clean(finalized + volatile) }
     }
 
@@ -133,6 +167,7 @@ final class Transcriber {
         lock.withLock { input }?.finish()
         await analyzer?.cancelAndFinishNow()
         resultsTask?.cancel()
+        detectorTask?.cancel()
     }
 
     static func clean(_ s: String) -> String {

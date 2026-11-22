@@ -77,13 +77,37 @@ In VS Code, TV is remapped: tap opens the Command Palette (Cmd-Shift-P), hold to
 
 A typical loop: **click the top/bottom edge** to pick a session → **hold Siri** and describe the change → **Play/Pause** to send → **drag** to read the output → **Menu** to interrupt.
 
-## Configuration
+## Dictation modes
 
-The config lives at `~/.config/voiceremote/config.json` (menu → Edit Config…) and reloads automatically on save. Errors show in the menu, and the previous settings stay active.
+Choose in Settings → General → Dictation:
+
+| Mode | How it works | Microphone |
+|---|---|---|
+| **Hold** (default) | hold Siri while you speak, let go to insert | Siri Remote (or Mac) |
+| **Tap** | tap once and speak; it ends when you pause, or tap again | Mac |
+| **Toggle** | tap to start, tap again to stop | Mac |
+
+The remote's firmware only streams its own microphone while Siri is physically held. That's why Tap and Toggle use the Mac's mic. Tap decides you've finished using Apple's on-device speech detector plus a loudness check against your own voice. It works best in a quiet room, because other voices nearby can keep it listening.
+
+## Settings
+
+Open the menu bar icon → **Settings…** (⌘,):
+
+- **General:** connection status, dictation mode, microphone, language, how text is inserted, sounds, overlay, button timing, launch at login.
+- **Buttons:** tap / hold / double-tap actions for every button. Key combos can be typed or recorded with **Record**.
+- **Touchpad:** scroll or swipe-gesture mode, speeds, momentum, mouse mode, and edge-click actions.
+- **Apps:** per-app overrides. Add an app, then switch on just the buttons or gestures that should behave differently in it.
+- **Vocabulary:** words the recogniser should favour, one per line.
+
+## Configuration file
+
+Settings are stored in `~/.config/voiceremote/config.json`. The Settings window writes it, and the app reloads it automatically when you edit it by hand. Errors show in the menu and in Settings, and the previous settings stay active.
 
 | Key | Default | |
 |---|---|---|
 | `audioSource` | `"auto"` | `auto` (remote mic when capture runs, else Mac), `remote`, `mac` |
+| `dictationMode` | `"hold"` | `hold`, `tap` or `toggle` (see Dictation modes) |
+| `tapSilenceSeconds` | `1.3` | pause that ends a `tap` dictation |
 | `locale` | `"en-US"` | speech model language; a new locale downloads Apple's model for it |
 | `vocabulary` | jargon list | words the recogniser should favour |
 | `insert` | `"paste"` | `paste` (fast; clipboard restored afterwards) or `type` |

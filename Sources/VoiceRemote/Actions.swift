@@ -4,7 +4,7 @@ import Foundation
 
 /// Synthesises keystrokes, media keys and text insertion. Needs Accessibility permission.
 enum KeySender {
-    private static let keyCodes: [String: CGKeyCode] = {
+    static let keyCodes: [String: CGKeyCode] = {
         var m: [String: CGKeyCode] = [
             "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12,
             "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23,
@@ -25,6 +25,22 @@ enum KeySender {
         "ctrl": .maskControl, "control": .maskControl,
         "alt": .maskAlternate, "opt": .maskAlternate, "option": .maskAlternate, "fn": .maskSecondaryFn,
     ]
+
+    /// The combo string for a key event (used by the Settings key recorder), e.g. "cmd+shift+p".
+    static func comboString(for event: NSEvent) -> String? {
+        let preferred = ["return", "delete", "escape", "tab", "space", "left", "right", "up", "down",
+                         "home", "end", "pageup", "pagedown", "forwarddelete"]
+        var names: [CGKeyCode: String] = [:]
+        for (name, code) in keyCodes where names[code] == nil || preferred.contains(name) { names[code] = name }
+        guard let key = names[CGKeyCode(event.keyCode)] else { return nil }
+        var parts: [String] = []
+        let flags = event.modifierFlags
+        if flags.contains(.command) { parts.append("cmd") }
+        if flags.contains(.control) { parts.append("ctrl") }
+        if flags.contains(.option) { parts.append("alt") }
+        if flags.contains(.shift) { parts.append("shift") }
+        return (parts + [key]).joined(separator: "+")
+    }
 
     /// "cmd+shift+p", "return", "ctrl+c", "f5" ...
     @discardableResult

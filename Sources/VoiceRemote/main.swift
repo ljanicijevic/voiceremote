@@ -12,6 +12,18 @@ func runCLI() async -> Int32? {
         print("speech assets for \(locale.identifier): \(await Transcriber.assetStatus(locale: locale))")
         return 0
     }
+    if let i = args.firstIndex(of: "--config-roundtrip"), args.count > i + 1 {
+        // Decode -> encode -> decode a config file and check nothing is lost.
+        let data = try! Data(contentsOf: URL(fileURLWithPath: args[i + 1]))
+        let first = try! JSONDecoder().decode(Config.self, from: data)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let encoded = try! encoder.encode(first)
+        let second = try! JSONDecoder().decode(Config.self, from: encoded)
+        print(first == second ? "round-trip OK (\(encoded.count) bytes)" : "ROUND-TRIP MISMATCH")
+        if args.contains("--print") { print(String(decoding: encoded, as: UTF8.self)) }
+        return first == second ? 0 : 1
+    }
     if let i = args.firstIndex(of: "--dump-menu"), args.count > i + 2 {
         print(AppMenu.dump(menu: args[i + 1], bundleID: args[i + 2]))   // not MainActor: main is blocked waiting for this
         return 0
@@ -45,6 +57,11 @@ func runCLI() async -> Int32? {
         return 0
     }
     return nil
+}
+
+if let i = args.firstIndex(of: "--snapshot-settings"), args.count > i + 1 {
+    SettingsSnapshot.run(to: args[i + 1])
+    exit(0)
 }
 
 let semaphore = DispatchSemaphore(value: 0)

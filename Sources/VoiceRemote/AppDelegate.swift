@@ -12,24 +12,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let touch = TouchController()
     private let ui = StatusUI()
     private let overlay = Overlay()
+    private let status = AppStatus()
+    private lazy var settingsModel = SettingsModel(store: store)
+    private let settingsWindow = SettingsWindowController()
     private var config: Config { store.config }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Log.info("VoiceRemote starting")
         ui.configError = store.lastError
+        status.configError = store.lastError
         store.onChange = { [weak self] cfg in self?.apply(cfg) }
+        ui.onOpenSettings = { [weak self] in
+            guard let self else { return }
+            self.settingsWindow.show(model: self.settingsModel, status: self.status)
+        }
 
         // Buttons
         hid.onButtons = { [weak self] mask in self?.mapper.update(mask) }
         hid.onConnection = { [weak self] up in
             guard let self else { return }
             self.ui.remoteConnected = up
+            self.status.remoteConnected = up
             self.ui.buttonsExclusive = self.hid.seized
             if !up { self.mapper.reset(); self.touch.mode = .normal }
         }
         mapper.run = { [weak self] action in self?.perform(action) }
         mapper.dictationDown = { [weak self] button, submit in self?.dictation.press(button: button, submit: submit) }
         mapper.dictationUp = { [weak self] button in self?.dictation.release(button: button) }
+        mapper.dictationTap = { [weak self] button, submit, autoStop in self?.dictation.tap(button: button, submit: submit, autoStop: autoStop) }
         mapper.clickRegion = { [weak self] in self?.touch.clickRegion() }
         mapper.touchAvailable = { [weak self] in self?.capture.connected ?? false }
         mapper.mouseMode = { [weak self] in self?.touch.mode == .mouse }
@@ -51,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Remote mic + touchpad via the capture daemon
         capture.onConnection = { [weak self] up in
             self?.ui.captureConnected = up
+            self?.status.captureConnected = up
             if !up { self?.touch.mode = .normal }
         }
         capture.onFrame = { [weak self] frame in
@@ -74,7 +85,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch phase {
             case .listening:
                 self.sound("Tink")
-                if self.config.showOverlay { self.overlay.show("Listening…") }
+                let hint: String
+                switch self.config.dictationMode.lowercased() {
+                case "tap": hint = "Listening… stops when you pause"
+                case "toggle": hint = "Listening… tap again to stop"
+                default: hint = "Listening…"
+                }
+                if self.config.showOverlay { self.overlay.show(hint) }
             case .finishing:
                 if self.config.showOverlay { self.overlay.show("Transcribing…", symbol: "ellipsis.circle", tint: .secondaryLabelColor) }
             case .idle: break
@@ -120,6 +137,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func apply(_ cfg: Config) {
         ui.configError = store.lastError
+        status.configError = store.lastError
+        settingsModel.externalUpdate(cfg)
         mapper.config = cfg
         dictation.config = cfg
         touch.settings = cfg.touch
@@ -156,26 +175,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let trusted = AXIsProcessTrustedWithOptions(options)
         if trusted != ui.accessibilityOK {
             ui.accessibilityOK = trusted
+            status.accessibilityOK = trusted
             Log.info("accessibility: \(trusted ? "granted" : "not granted; keystrokes and text insertion won't work")")
         }
     }
 
     private func prepareSpeech() async {
         let locale = Locale(identifier: config.locale)
-        var status = await Transcriber.assetStatus(locale: locale)
-        if status == .supported || status == .downloading {
-            await MainActor.run { ui.speechStatus = "downloading \(locale.identifier)…" }
+        var assets = await Transcriber.assetStatus(locale: locale)
+        if assets == .supported || assets == .downloading {
+            await MainActor.run { ui.speechStatus = "downloading \(locale.identifier)…"; self.status.speechStatus = "downloading \(locale.identifier)…" }
             Log.info("installing on-device speech model for \(locale.identifier)")
             do { try await Transcriber.installAssets(locale: locale) } catch { Log.info("speech model install failed: \(error)") }
-            status = await Transcriber.assetStatus(locale: locale)
+            assets = await Transcriber.assetStatus(locale: locale)
         }
         let text: String
-        switch status {
+        switch assets {
         case .installed: text = "\(locale.identifier) on-device"
         case .unsupported: text = "\(locale.identifier) not supported"
         default: text = "\(locale.identifier) not installed"
         }
-        await MainActor.run { ui.speechStatus = text }
+        await MainActor.run { ui.speechStatus = text; self.status.speechStatus = text }
         Log.info("speech model: \(text)")
     }
 }

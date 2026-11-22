@@ -8,6 +8,8 @@ final class ButtonMapper {
     var run: (Action) -> Void = { _ in }
     var dictationDown: (ButtonName, Bool) -> Void = { _, _ in }
     var dictationUp: (ButtonName) -> Void = { _ in }
+    /// Tap / toggle modes: (button, submit, autoStop).
+    var dictationTap: (ButtonName, Bool, Bool) -> Void = { _, _, _ in }
     /// nil = no recent touch data; "" = centre; otherwise "Up" / "Down" / "Left" / "Right".
     var clickRegion: () -> String? = { "" }
     /// Whether touch data should be flowing (capture daemon connected).
@@ -16,7 +18,7 @@ final class ButtonMapper {
     var mouseMode: () -> Bool = { false }
     var mouseButton: (Bool) -> Void = { _ in }
 
-    private struct Press { var binding: Binding; var holdFired = false; var timer: Timer?; var ptt = false; var mouse = false }
+    private struct Press { var binding: ButtonBinding; var holdFired = false; var timer: Timer?; var ptt = false; var mouse = false; var consumed = false }
     private var mask: SiriRemote.Buttons = []
     private var presses: [ButtonName: Press] = [:]
     private var pendingTaps: [ButtonName: DispatchWorkItem] = [:]
@@ -37,26 +39,33 @@ final class ButtonMapper {
     private func down(_ b: ButtonName) {
         guard enabled else { return }
         if b == .click, mouseMode() {
-            presses[b] = Press(binding: Binding(), mouse: true)
+            presses[b] = Press(binding: ButtonBinding(), mouse: true)
             mouseButton(true)
             return
         }
         let app = frontApp
-        var binding = config.binding(for: b, app: app) ?? Binding()
+        var binding = config.binding(for: b, app: app) ?? ButtonBinding()
         if b == .click, touchAvailable() {
             guard let region = clickRegion() else {
                 // No touch frames yet, e.g. the press that wakes a sleeping remote. Don't guess.
                 Log.info("click ignored: no touch data yet (remote waking?)")
                 return
             }
-            if !region.isEmpty, let edge = config.gesture("click" + region, app: app) { binding = Binding(tap: edge) }
+            if !region.isEmpty, let edge = config.gesture("click" + region, app: app) { binding = ButtonBinding(tap: edge) }
             Log.info("click \(region.isEmpty ? "centre" : region) in \(app ?? "?") -> \(binding.tap.map { "\($0)" } ?? "nothing")")
         }
         var p = Press(binding: binding)
         if let d = binding.dictation, case let .dictate(submit) = d {
-            p.ptt = true
-            presses[b] = p
-            dictationDown(b, submit)
+            switch config.dictationMode.lowercased() {
+            case "tap", "toggle":
+                p.consumed = true
+                presses[b] = p
+                dictationTap(b, submit, config.dictationMode.lowercased() == "tap")
+            default:
+                p.ptt = true
+                presses[b] = p
+                dictationDown(b, submit)
+            }
             return
         }
         if binding.repeat, let tap = binding.tap {
@@ -84,6 +93,7 @@ final class ButtonMapper {
         guard let p = presses.removeValue(forKey: b) else { return }
         p.timer?.invalidate()
         if p.mouse { mouseButton(false); return }
+        if p.consumed { return }
         if p.ptt { dictationUp(b); return }
         if p.binding.repeat || p.holdFired { return }
         guard let tap = p.binding.tap else { return }

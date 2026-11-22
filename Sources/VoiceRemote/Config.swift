@@ -30,7 +30,7 @@ enum ButtonName: String, CaseIterable {
 ///                                      select the item after the checked one (wraps around)
 ///   ["cmd+s", {"text": "done"}]        several actions in order
 ///   "none"
-indirect enum Action: Decodable, Equatable {
+indirect enum Action: Codable, Equatable {
     case keys(String)
     case text(String, submit: Bool)
     case shell(String)
@@ -79,13 +79,36 @@ indirect enum Action: Decodable, Equatable {
         }
     }
 
+    func encode(to encoder: Encoder) throws {
+        switch self {
+        case .keys(let combo): var c = encoder.singleValueContainer(); try c.encode(combo)
+        case .dictate(let submit): var c = encoder.singleValueContainer(); try c.encode(submit ? "dictate+submit" : "dictate")
+        case .none: var c = encoder.singleValueContainer(); try c.encode("none")
+        case .sequence(let list): var c = encoder.singleValueContainer(); try c.encode(list)
+        case let .text(text, submit):
+            var c = encoder.container(keyedBy: Key.self)
+            try c.encode(text, forKey: .text)
+            if submit { try c.encode(true, forKey: .submit) }
+        case .shell(let v): var c = encoder.container(keyedBy: Key.self); try c.encode(v, forKey: .shell)
+        case .open(let v): var c = encoder.container(keyedBy: Key.self); try c.encode(v, forKey: .open)
+        case .media(let v): var c = encoder.container(keyedBy: Key.self); try c.encode(v, forKey: .media)
+        case .mouse(let v): var c = encoder.container(keyedBy: Key.self); try c.encode(v, forKey: .mouse)
+        case .menu(let path): var c = encoder.container(keyedBy: Key.self); try c.encode(path.joined(separator: " > "), forKey: .menu)
+        case let .menuCycle(menu, items, forward):
+            var c = encoder.container(keyedBy: Key.self)
+            try c.encode(menu, forKey: .menuCycle)
+            try c.encode(items, forKey: .items)
+            try c.encode(forward ? "next" : "previous", forKey: .direction)
+        }
+    }
+
     var isDictate: Bool { if case .dictate = self { return true } else { return false } }
 }
 
 /// A button's behaviour. A bare action means "on tap". In JSON:
 ///   {"tap": "return", "hold": "shift+tab", "double": "cmd+z", "repeat": false}
 /// "repeat": true fires `tap` on press and keeps repeating it while held (like a keyboard key).
-struct Binding: Decodable, Equatable {
+struct ButtonBinding: Codable, Equatable {
     var tap: Action?
     var hold: Action?
     var double: Action?
@@ -109,7 +132,19 @@ struct Binding: Decodable, Equatable {
         }
     }
 
-    /// Push-to-talk: dictation starts on press and ends on release.
+    func encode(to encoder: Encoder) throws {
+        if hold == nil, double == nil, !self.repeat, let tap {   // plain tap: write the bare action
+            try tap.encode(to: encoder)
+            return
+        }
+        var c = encoder.container(keyedBy: Key.self)
+        try c.encodeIfPresent(tap, forKey: .tap)
+        try c.encodeIfPresent(hold, forKey: .hold)
+        try c.encodeIfPresent(double, forKey: .double)
+        if self.repeat { try c.encode(true, forKey: .repeat) }
+    }
+
+    /// The dictation action, if this button dictates (see Config.dictationMode for how).
     var dictation: Action? {
         if let tap, tap.isDictate { return tap }
         if tap == nil, let hold, hold.isDictate { return hold }
@@ -118,7 +153,7 @@ struct Binding: Decodable, Equatable {
 }
 
 /// Touchpad behaviour.
-struct TouchSettings: Decodable {
+struct TouchSettings: Codable, Equatable {
     /// "scroll": dragging a finger scrolls whatever is under the pointer (with momentum).
     /// "gestures": quick swipes trigger the swipeUp/Down/Left/Right actions instead.
     var swipe = "scroll"
@@ -139,16 +174,31 @@ struct TouchSettings: Decodable {
         momentum = try c.decodeIfPresent(Bool.self, forKey: .momentum) ?? momentum
         mouseSpeed = try c.decodeIfPresent(Double.self, forKey: .mouseSpeed) ?? mouseSpeed
     }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Key.self)
+        try c.encode(swipe, forKey: .swipe)
+        try c.encode(scrollSpeed, forKey: .scrollSpeed)
+        try c.encode(naturalScrolling, forKey: .naturalScrolling)
+        try c.encode(momentum, forKey: .momentum)
+        try c.encode(mouseSpeed, forKey: .mouseSpeed)
+    }
 }
 
-struct Profile: Decodable {
-    var buttons: [String: Binding]?
+struct Profile: Codable, Equatable {
+    var buttons: [String: ButtonBinding]?
     var gestures: [String: Action]?
 }
 
-struct Config: Decodable {
+struct Config: Codable, Equatable {
     /// "auto" uses the remote's mic when the capture daemon is running, otherwise the Mac's mic.
     var audioSource = "auto"
+    /// How a dictation button behaves:
+    ///   "hold"   hold while speaking (the only mode that can use the Siri Remote's own mic)
+    ///   "tap"    tap once; stops by itself when you pause (Mac mic)
+    ///   "toggle" tap to start, tap again to stop (Mac mic)
+    var dictationMode = "hold"
+    /// Pause length that ends a "tap" dictation.
+    var tapSilenceSeconds = 1.3
     var locale = "en-US"
     /// Words the recogniser should favour (product names, jargon).
     var vocabulary: [String] = []
@@ -160,14 +210,15 @@ struct Config: Decodable {
     var exclusive = true
     var holdSeconds = 0.45
     var doubleTapSeconds = 0.3
-    var buttons: [String: Binding] = [:]
+    var buttons: [String: ButtonBinding] = [:]
     var gestures: [String: Action] = [:]
     var touch = TouchSettings()
     /// Per-app overrides, keyed by bundle id (e.g. "com.microsoft.VSCode").
     var apps: [String: Profile] = [:]
 
     private enum Key: String, CodingKey {
-        case audioSource, locale, vocabulary, insert, sounds, showOverlay, exclusive, holdSeconds, doubleTapSeconds, buttons, gestures, touch, apps
+        case audioSource, dictationMode, tapSilenceSeconds, locale, vocabulary, insert, sounds, showOverlay, exclusive,
+             holdSeconds, doubleTapSeconds, buttons, gestures, touch, apps
     }
 
     init() {}
@@ -175,6 +226,8 @@ struct Config: Decodable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
         audioSource = try c.decodeIfPresent(String.self, forKey: .audioSource) ?? audioSource
+        dictationMode = try c.decodeIfPresent(String.self, forKey: .dictationMode) ?? dictationMode
+        tapSilenceSeconds = try c.decodeIfPresent(Double.self, forKey: .tapSilenceSeconds) ?? tapSilenceSeconds
         locale = try c.decodeIfPresent(String.self, forKey: .locale) ?? locale
         vocabulary = try c.decodeIfPresent([String].self, forKey: .vocabulary) ?? vocabulary
         insert = try c.decodeIfPresent(String.self, forKey: .insert) ?? insert
@@ -183,7 +236,7 @@ struct Config: Decodable {
         exclusive = try c.decodeIfPresent(Bool.self, forKey: .exclusive) ?? exclusive
         holdSeconds = try c.decodeIfPresent(Double.self, forKey: .holdSeconds) ?? holdSeconds
         doubleTapSeconds = try c.decodeIfPresent(Double.self, forKey: .doubleTapSeconds) ?? doubleTapSeconds
-        buttons = try c.decodeIfPresent([String: Binding].self, forKey: .buttons) ?? buttons
+        buttons = try c.decodeIfPresent([String: ButtonBinding].self, forKey: .buttons) ?? buttons
         gestures = try c.decodeIfPresent([String: Action].self, forKey: .gestures) ?? gestures
         touch = try c.decodeIfPresent(TouchSettings.self, forKey: .touch) ?? touch
         apps = try c.decodeIfPresent([String: Profile].self, forKey: .apps) ?? apps
@@ -192,7 +245,26 @@ struct Config: Decodable {
         }
     }
 
-    func binding(for button: ButtonName, app: String?) -> Binding? {
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Key.self)
+        try c.encode(audioSource, forKey: .audioSource)
+        try c.encode(dictationMode, forKey: .dictationMode)
+        try c.encode(tapSilenceSeconds, forKey: .tapSilenceSeconds)
+        try c.encode(locale, forKey: .locale)
+        try c.encode(vocabulary, forKey: .vocabulary)
+        try c.encode(insert, forKey: .insert)
+        try c.encode(sounds, forKey: .sounds)
+        try c.encode(showOverlay, forKey: .showOverlay)
+        try c.encode(exclusive, forKey: .exclusive)
+        try c.encode(holdSeconds, forKey: .holdSeconds)
+        try c.encode(doubleTapSeconds, forKey: .doubleTapSeconds)
+        try c.encode(buttons, forKey: .buttons)
+        try c.encode(gestures, forKey: .gestures)
+        try c.encode(touch, forKey: .touch)
+        try c.encode(apps, forKey: .apps)
+    }
+
+    func binding(for button: ButtonName, app: String?) -> ButtonBinding? {
         if let app, let b = apps[app]?.buttons?[button.rawValue] { return b }
         return buttons[button.rawValue]
     }
@@ -205,6 +277,8 @@ struct Config: Decodable {
     static let defaultJSON = """
     {
       "audioSource": "auto",
+      "dictationMode": "hold",
+      "tapSilenceSeconds": 1.3,
       "locale": "en-US",
       "vocabulary": ["Claude", "Claude Code", "TypeScript", "JavaScript", "Python", "Swift", "React",
                      "Next.js", "Tailwind", "async", "await", "API", "JSON", "README", "repo", "PR", "refactor"],
@@ -278,6 +352,22 @@ final class ConfigStore {
         }
         load()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.reloadIfChanged() }
+    }
+
+    static var defaults: Config { (try? JSONDecoder().decode(Config.self, from: Data(Config.defaultJSON.utf8))) ?? Config() }
+
+    /// Writes the config (used by the Settings window) and applies it immediately.
+    func save(_ new: Config) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        do {
+            let data = try encoder.encode(new)
+            try data.write(to: Self.url, options: .atomic)
+        } catch {
+            Log.info("config save failed: \(error)")
+            return
+        }
+        load()
     }
 
     func load() {

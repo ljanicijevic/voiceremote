@@ -18,6 +18,7 @@ final class StatusUI: NSObject, NSMenuDelegate {
     var onPause: (Bool) -> Void = { _ in }
     var onReloadConfig: () -> Void = {}
     var onToggleMouse: () -> Void = {}
+    var onOpenSettings: () -> Void = {}
 
     override init() {
         super.init()
@@ -64,8 +65,7 @@ final class StatusUI: NSObject, NSMenuDelegate {
         }
         let p = action(paused ? "Resume Remote" : "Pause Remote", #selector(togglePause)); p.state = paused ? .on : .off
         let m = action("Mouse Mode", #selector(toggleMouse)); m.state = mouseMode ? .on : .off; m.isEnabled = captureConnected
-        _ = action("Edit Config…", #selector(editConfig), key: ",")
-        _ = action("Reload Config", #selector(reloadConfig))
+        _ = action("Settings…", #selector(openSettings), key: ",")
         _ = action("Open Log", #selector(openLog))
         let login = action("Launch at Login", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
@@ -79,7 +79,7 @@ final class StatusUI: NSObject, NSMenuDelegate {
     }
     @objc private func togglePause() { paused.toggle(); onPause(paused) }
     @objc private func toggleMouse() { onToggleMouse() }
-    @objc private func editConfig() { NSWorkspace.shared.open(ConfigStore.url) }
+    @objc private func openSettings() { onOpenSettings() }
     @objc private func reloadConfig() { onReloadConfig() }
     @objc private func openLog() { NSWorkspace.shared.open(Log.url) }
     @objc private func openAccessibility() {
