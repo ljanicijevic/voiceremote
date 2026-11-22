@@ -1,0 +1,198 @@
+# VoiceRemote
+
+Turns a 1st-generation Apple TV Siri Remote (A1513, also A1962) into a vibe-coding remote for macOS:
+
+- **Talk into the remote.** Hold Siri, speak, let go. The remote's own microphone audio is transcribed on-device and typed into whatever app has focus (Claude, VS Code, Terminal, …).
+- **Map every button and touchpad gesture** to key combos, text, shell commands, apps or media keys, with per-app overrides. Edit a JSON file and it reloads live.
+
+Everything runs locally: no cloud speech service, no network.
+
+## How it works
+
+```
+                         ┌──────────── IOHID (buttons, report 0xFA) ─────────────┐
+Siri Remote ──BLE──► bluetoothd ──► BTLEServer                                    ▼
+                         │                       ◄── feature 0x98 = 1 ──  VoiceRemote.app  (your user)
+                         │                           ("start the mic")          ▲
+                         └── HCI trace ──► PacketLogger ──► voiceremote-capture ─┘ Unix socket, 0600
+                                                            (root; forwards ONLY the remote's
+                                                             ATT 0x0023 frames: audio + touch)
+```
+
+- **Buttons** arrive through IOHID as your normal user. VoiceRemote takes them exclusively, so macOS doesn't also act on them; for example, Play/Pause won't start Music.
+- **Microphone.** Holding Siri only *arms* the remote's mic. VoiceRemote then sends feature report `0x98 = 1`, the same non-persistent command an Apple TV sends, and the remote streams 20 ms Speex wideband frames at 16 kHz.
+- **Why a root daemon?** macOS hands the remote's audio and touch frames to Apple's own kernel drivers. No app API can read them, whether IOHID, CoreBluetooth, or even root IOHID. The only way in is the Bluetooth HCI trace, which Apple's PacketLogger can stream. `voiceremote-capture` runs PacketLogger and forwards only the remote's frames.
+- **Speech.** Frames are decoded with libspeex (statically linked) and transcribed with Apple's on-device `SpeechAnalyzer` / `SpeechTranscriber` (macOS 26).
+- **Fallback.** If the capture daemon isn't running, dictation uses the Mac's microphone instead.
+
+## Setup
+
+Requirements: macOS 26, Xcode Command Line Tools (`swift`), Homebrew.
+
+1. **Pair the remote.** Open System Settings → Bluetooth, hold the remote near the Mac and hold **Menu + Volume Up** for about 5 s, then click Connect. This unpairs it from your Apple TV; re-pair it there the same way.
+2. **Build and install the app:**
+   ```bash
+   brew install speex
+   ./scripts/build.sh --install
+   ```
+   This installs `~/Applications/VoiceRemote.app` and launches it as a menu bar icon.
+3. **Grant Accessibility** when prompted (System Settings → Privacy & Security → Accessibility). It's needed to send keystrokes and paste text.
+4. **Remote mic + touchpad** (needs admin):
+   1. Download *Additional Tools for Xcode 26* from developer.apple.com/download/all and copy `Hardware/PacketLogger.app` into `/Applications`.
+   2. Run `sudo ./scripts/setup-capture.sh`. The script header lists every change it makes.
+   3. Restart bluetoothd once. It only reads the trace setting at startup; a reboot also works.
+      ```bash
+      sudo pkill bluetoothd
+      ```
+5. Menu bar icon → **Launch at Login**.
+
+The menu shows whether the remote is connected, which microphone is in use, and the speech model status.
+
+## Default controls
+
+| Remote | Tap | Hold |
+|---|---|---|
+| **Siri** | push-to-talk dictation into the focused app | |
+| **Play/Pause** | Return (send the prompt) | toggle **mouse mode** |
+| **Menu** | Escape (interrupt the agent) | Ctrl-C |
+| **TV** | Cmd-Tab (previous app) | Shift-Tab (Claude Code mode switch) |
+| **Volume +/−** | system volume (repeats while held) | |
+| **Touchpad click** | centre: Return · edges: see below | |
+| **Touchpad drag** | scrolls whatever is under the pointer, with momentum | |
+
+**Edge clicks** (click the top/bottom/left/right of the touchpad):
+
+| | Claude desktop | Elsewhere |
+|---|---|---|
+| Top / Bottom | previous / next session (Cmd-Shift-[ / ]) | arrow up / down |
+| Left / Right | switch area: Chat & Cowork ↔ Code (via the Go menu) | arrow left / right |
+
+The press that wakes a sleeping remote arrives before any touch data, so VoiceRemote ignores it instead of guessing an edge. Touch the pad first, then click.
+
+**Mouse mode:** hold Play/Pause, or use the menu bar's Mouse Mode item. The touchpad then moves the pointer, clicking the pad is a left click (double-click and drag work), and dragging with two fingers scrolls. Siri dictation keeps working, so you can click into a field and talk. Hold Play/Pause again to leave.
+
+In VS Code, TV is remapped: tap opens the Command Palette (Cmd-Shift-P), hold toggles the panel (Cmd-J).
+
+A typical loop: **click the top/bottom edge** to pick a session → **hold Siri** and describe the change → **Play/Pause** to send → **drag** to read the output → **Menu** to interrupt.
+
+## Configuration
+
+The config lives at `~/.config/voiceremote/config.json` (menu → Edit Config…) and reloads automatically on save. Errors show in the menu, and the previous settings stay active.
+
+| Key | Default | |
+|---|---|---|
+| `audioSource` | `"auto"` | `auto` (remote mic when capture runs, else Mac), `remote`, `mac` |
+| `locale` | `"en-US"` | speech model language; a new locale downloads Apple's model for it |
+| `vocabulary` | jargon list | words the recogniser should favour |
+| `insert` | `"paste"` | `paste` (fast; clipboard restored afterwards) or `type` |
+| `sounds`, `showOverlay` | `true` | start/stop sounds; the floating live-transcript pill |
+| `exclusive` | `true` | keep the remote's buttons away from macOS |
+| `holdSeconds`, `doubleTapSeconds` | `0.45`, `0.3` | timing |
+| `buttons` | | `siri`, `playPause`, `menu`, `tv`, `volumeUp`, `volumeDown`, `click` |
+| `gestures` | | `clickUp/Down/Left/Right` (edge clicks); `swipeUp/Down/Left/Right` when `touch.swipe` is `gestures` |
+| `touch` | | `swipe`: `scroll` (default) or `gestures` · `scrollSpeed`, `naturalScrolling`, `momentum`, `mouseSpeed` |
+| `apps` | | per-app overrides keyed by bundle id: `{ "buttons": {…}, "gestures": {…} }` |
+
+**Actions**
+
+```jsonc
+"cmd+shift+p"                         // key combo; also "return", "escape", "up", "f5", "ctrl+c", …
+"dictate"  /  "dictate+submit"        // push-to-talk, optionally pressing Return afterwards
+{ "text": "run the tests", "submit": true }
+{ "shell": "open -a 'Visual Studio Code'" }
+{ "open": "https://github.com" }      // app name, bundle id, file path or URL
+{ "media": "playpause" }              // playpause | next | previous | volumeup | volumedown | mute
+{ "mouse": "toggle" }                 // touchpad mouse mode: toggle | on | off
+{ "menu": "View > Toggle Sidebar" }   // press a menu item of the frontmost app
+{ "menuCycle": "Go", "items": ["Chat and Cowork", "Code"], "direction": "next" }
+                                      // select the item after the checked one (wraps; missing names are skipped)
+["cmd+s", { "text": "saved" }]        // a sequence
+```
+
+**Button bindings.** A bare action means "on tap"; otherwise use an object:
+
+```jsonc
+"tv": { "tap": "cmd+tab", "hold": "shift+tab", "double": "cmd+w" },
+"volumeUp": { "tap": "up", "repeat": true }   // fires on press and repeats while held
+```
+
+Only the **Siri** button can use the remote's own mic, because the remote streams only while Siri is held. `dictate` on any other button records from the Mac's mic.
+
+**Per-app example** (bundle ids come from `osascript -e 'id of app "Cursor"'`):
+
+```json
+"apps": {
+  "com.apple.Terminal": { "buttons": { "tv": { "tap": "cmd+t" } } },
+  "com.todesktop.230313mzl4w4u92": { "buttons": { "playPause": "cmd+return" } }
+}
+```
+
+## Rebuilding
+
+```bash
+./scripts/build.sh --install
+```
+
+By default the app is ad-hoc signed, so **macOS forgets the Accessibility grant after every rebuild**. In System Settings → Privacy & Security → Accessibility, remove VoiceRemote (−) and add it again.
+
+To stop this, create a signing certificate once. In Keychain Access, choose Certificate Assistant → Create a Certificate…, name it `VoiceRemote Local Signing`, set Identity Type to Self-Signed Root and Certificate Type to Code Signing. `scripts/build.sh` picks it up automatically (or set `VOICEREMOTE_SIGN_IDENTITY`). After one last re-grant, rebuilds keep the permission.
+
+If you change `Sources/voiceremote-capture`, re-run `sudo ./scripts/setup-capture.sh`. It's idempotent and keeps the original backup state.
+
+Protocol self-checks: `swift run selftest`.
+
+## Turning capture off / uninstalling
+
+```bash
+sudo ./scripts/uninstall-capture.sh
+```
+
+```bash
+sudo pkill bluetoothd
+```
+
+The first command removes the daemon and Apple's PacketLoggerHelper (if setup installed it), restores the Bluetooth debug preferences from backup, and clears the NVRAM flag. The second makes bluetoothd drop tracing. To remove the app: quit it, then delete `~/Applications/VoiceRemote.app` and `~/.config/voiceremote`.
+
+## Security and privacy
+
+- **While VoiceRemote is running, all Bluetooth traffic on this Mac flows through PacketLogger inside the root daemon**, including Bluetooth keyboards. The daemon forwards only ATT notifications on handle `0x0023` with the remote's frame lengths (2/13/20/82/101 bytes), over a socket only your user can open. It writes nothing to disk except counters in `/var/log/voiceremote-capture.log`. PacketLogger runs only while a client is connected (it stops 20 s after the app quits).
+- The setup turns on Bluetooth HCI tracing and sets the `SkipBluetoothPacketLogAuthorization` NVRAM flag system-wide until you run the uninstall script.
+- Audio and transcription never leave the Mac. `~/Library/Logs/VoiceRemote.log` records timings and lengths, not your words. The menu keeps only the last transcript, in memory.
+- In `paste` mode your clipboard is replaced for about 0.6 s, then restored.
+
+## Troubleshooting
+
+- **Logs:** `~/Library/Logs/VoiceRemote.log` and `/var/log/voiceremote-capture.log`.
+- **"No audio from the remote":** check that the capture log shows `packetlogger started`. If the system log shows `Bluetooth Profile Required`, restart bluetoothd. Use `/usr/bin/log`; `log` may be aliased in your shell.
+  ```bash
+  /usr/bin/log show --last 5m --predicate 'category BEGINSWITH "PacketLogger"'
+  ```
+- **Touch debugging:**
+  ```bash
+  open --env VOICEREMOTE_TOUCH_DEBUG=1 ~/Applications/VoiceRemote.app
+  ```
+  This logs finger positions. The pad spans roughly x 0–107 and y 0–101, with y pointing up.
+- **Keys don't fire:** re-grant Accessibility (see Rebuilding).
+- **A `menu`/`menuCycle` action does nothing:** list the menu exactly as Accessibility sees it, then use those titles.
+  ```bash
+  open -n --stdout /dev/stdout ~/Applications/VoiceRemote.app --args --dump-menu Go com.anthropic.claudefordesktop
+  ```
+  Every click logs its detected region and action to `~/Library/Logs/VoiceRemote.log`.
+- **Touch tuning:** scrolling and mouse mode run the pad through a One Euro filter. A lift is detected from the pressure-0 frame, so momentum starts immediately. In mouse mode the pointer holds still while pressure ramps up for a click, and the click lands where the pointer was before the press began.
+- **Diagnostics:** `tools/hidprobe.swift` dumps raw HID reports. `tools/micprobe.swift` sends the mic-start command when Siri is pressed. Compile either with `swiftc -O <file> -o <name>`.
+
+## Protocol reference (A1513)
+
+All of the remote's input arrives as notifications on ATT handle `0x0023`:
+
+| Length | Byte 0 | Meaning |
+|---|---|---|
+| 2 | `00` | button bitmask in byte 1: TV `01`, Vol+ `02`, Vol− `04`, Play `08`, Siri `10`, Menu `20`, click `80` |
+| 13 / 20 | finger count | touch; finger records at `[6:13]`, `[13:20]` |
+| 82 | `10` | `[10][buttons][70-byte Speex WB frame][len u16][4 bytes][f32 stream time]` |
+
+The mic is started by writing feature `98 01` to the keyhole (on macOS: `IOHIDDeviceSetReport` on the `0xFF00/0x0B` interface) and stopped with `98 00`.
+
+## Credits
+
+The protocol knowledge comes from [The1TrueJoe/siri-remote](https://github.com/The1TrueJoe/siri-remote) (A1513 Speex framing, the `0x98` stream start), [mmmmmmarcus/VibeRemote](https://github.com/mmmmmmarcus/VibeRemote) (firmware audio state machine, the PacketLogger capture approach), [Yanndroid/SiriRemote-Linux](https://github.com/Yanndroid/SiriRemote-Linux) and [a-funk/open-appleremote](https://github.com/a-funk/open-appleremote). This repo contains no code from those projects.
