@@ -21,27 +21,42 @@ final class SettingsModel: ObservableObject {
     @Published var config: Config
     private let store: ConfigStore
     private var saving: AnyCancellable?
-    private var applyingExternal = false
+    private var fromFile: Config            // last config read from the file; never written back as-is
+    private var isSaving = false
 
     init(store: ConfigStore) {
         self.store = store
         config = store.config
+        fromFile = store.config
         saving = $config.dropFirst().removeDuplicates().debounce(for: .milliseconds(400), scheduler: RunLoop.main)
             .sink { [weak self] new in
-                guard let self else { return }
-                if self.applyingExternal { self.applyingExternal = false; return }
-                self.store.save(new)
+                guard let self, new != self.fromFile else { return }   // only save real edits
+                self.isSaving = true
+                self.store.save(new)                                   // reloads synchronously
+                self.isSaving = false
+                self.fromFile = new
             }
     }
 
-    /// The file changed (hand edit or our own save).
+    /// The file changed by hand (or another process). Our own saves are ignored here, so the window
+    /// is never overwritten by its own echo while you're still editing.
     func externalUpdate(_ new: Config) {
+        guard !isSaving else { return }
+        fromFile = new
         guard new != config else { return }
-        applyingExternal = true
         config = new
     }
 
     func resetToDefaults() { config = ConfigStore.defaults }
+
+    /// Saves `new` immediately (no debounce) and shows it, e.g. after an import.
+    func replaceAll(with new: Config) {
+        isSaving = true
+        store.save(new)
+        isSaving = false
+        fromFile = new
+        config = new
+    }
 
     // Bindings into the config's dictionaries.
 
@@ -164,6 +179,10 @@ struct SettingsView: View {
                     Label("Config file has an error; check the log", systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange).help(error)
                 }
+                Button("Import…") { model.importSettings() }
+                    .help("Load settings exported from another Mac")
+                Button("Export…") { model.exportSettings() }
+                    .help("Save all settings to a file you can move to another Mac")
                 Button("Reset to Defaults…") { confirmReset = true }
             }
             .padding(12)

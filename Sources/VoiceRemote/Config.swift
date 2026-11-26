@@ -75,13 +75,21 @@ indirect enum Action: Codable, Equatable {
         }
         else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
-                debugDescription: "Unknown action; expected keys/text/shell/open/media/dictate"))
+                debugDescription: "Unknown action; expected keys, text, shell, open, media, dictate, mouse, menu or menuCycle"))
         }
     }
 
     func encode(to encoder: Encoder) throws {
         switch self {
-        case .keys(let combo): var c = encoder.singleValueContainer(); try c.encode(combo)
+        case .keys(let combo):
+            // A bare string is the compact form, but "", "none" and "dictate…" mean other things when
+            // read back, so those combos (e.g. one still being entered in Settings) use {"keys": …}.
+            if Self.reservedStrings.contains(combo.lowercased().trimmingCharacters(in: .whitespaces)) {
+                var c = encoder.container(keyedBy: Key.self)
+                try c.encode(combo, forKey: .keys)
+            } else {
+                var c = encoder.singleValueContainer(); try c.encode(combo)
+            }
         case .dictate(let submit): var c = encoder.singleValueContainer(); try c.encode(submit ? "dictate+submit" : "dictate")
         case .none: var c = encoder.singleValueContainer(); try c.encode("none")
         case .sequence(let list): var c = encoder.singleValueContainer(); try c.encode(list)
@@ -101,6 +109,9 @@ indirect enum Action: Codable, Equatable {
             try c.encode(forward ? "next" : "previous", forKey: .direction)
         }
     }
+
+    /// Strings that decode as something other than a key combo.
+    static let reservedStrings: Set<String> = ["", "none", "dictate", "dictate+submit", "dictate+return", "dictate+enter"]
 
     var isDictate: Bool { if case .dictate = self { return true } else { return false } }
 }
@@ -356,12 +367,34 @@ final class ConfigStore {
 
     static var defaults: Config { (try? JSONDecoder().decode(Config.self, from: Data(Config.defaultJSON.utf8))) ?? Config() }
 
-    /// Writes the config (used by the Settings window) and applies it immediately.
-    func save(_ new: Config) {
+    /// The JSON written for a config (config.json and settings exports share it).
+    static func encode(_ config: Config) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(config)
+    }
+
+    /// Copies config.json to config.backup-<date>.json next to it (keeping the newest 10). Returns the copy.
+    @discardableResult
+    static func backupCurrent() -> URL? {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return nil }
+        let stamp = DateFormatter()
+        stamp.dateFormat = "yyyyMMdd-HHmmss"
+        let dir = url.deletingLastPathComponent()
+        let backup = dir.appendingPathComponent("config.backup-\(stamp.string(from: Date())).json")
+        try? fm.removeItem(at: backup)
+        guard (try? fm.copyItem(at: url, to: backup)) != nil else { return nil }
+        let old = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
+            .filter { $0.hasPrefix("config.backup-") && $0.hasSuffix(".json") }.sorted().dropLast(10)
+        for name in old { try? fm.removeItem(at: dir.appendingPathComponent(name)) }
+        return backup
+    }
+
+    /// Writes the config (used by the Settings window) and applies it immediately.
+    func save(_ new: Config) {
         do {
-            let data = try encoder.encode(new)
+            let data = try Self.encode(new)
             try data.write(to: Self.url, options: .atomic)
         } catch {
             Log.info("config save failed: \(error)")

@@ -21,8 +21,33 @@ func runCLI() async -> Int32? {
         let encoded = try! encoder.encode(first)
         let second = try! JSONDecoder().decode(Config.self, from: encoded)
         print(first == second ? "round-trip OK (\(encoded.count) bytes)" : "ROUND-TRIP MISMATCH")
+        // Every action the Settings picker can create must survive a save/load, alone and inside a binding.
+        var failures = 0
+        for kind in ActionKind.allCases where kind != .sequence {
+            for action in [kind.newAction(replacing: nil), Action.keys("none"), Action.keys("dictate")].compactMap({ $0 }) {
+                for binding in [ButtonBinding(tap: action), ButtonBinding(tap: action, repeat: true)] {
+                    let back = try! JSONDecoder().decode(ButtonBinding.self, from: encoder.encode(binding))
+                    if back != binding { failures += 1; print("  lost: \(kind.title) \(action) repeat=\(binding.repeat) -> \(String(describing: back.tap))") }
+                }
+            }
+        }
+        print(failures == 0 ? "action round-trips OK" : "\(failures) action round-trip failures")
         if args.contains("--print") { print(String(decoding: encoded, as: UTF8.self)) }
-        return first == second ? 0 : 1
+        return first == second && failures == 0 ? 0 : 1
+    }
+    if let i = args.firstIndex(of: "--export-settings"), args.count > i + 1 {
+        do { try SettingsTransfer.export(ConfigStore().config, to: URL(fileURLWithPath: args[i + 1])); print("exported") }
+        catch { print("export failed: \(error.localizedDescription)"); return 1 }
+        return 0
+    }
+    if let i = args.firstIndex(of: "--check-import"), args.count > i + 1 {
+        // Validate a settings file and show what importing it would change (nothing is written).
+        do {
+            let new = try SettingsTransfer.load(from: URL(fileURLWithPath: args[i + 1]))
+            let changes = SettingsTransfer.summary(from: ConfigStore().config, to: new)
+            print(changes.isEmpty ? "valid; no changes" : "valid; would change:\n  " + changes.joined(separator: "\n  "))
+        } catch { print("rejected: \(error.localizedDescription)"); return 1 }
+        return 0
     }
     if let i = args.firstIndex(of: "--dump-menu"), args.count > i + 2 {
         print(AppMenu.dump(menu: args[i + 1], bundleID: args[i + 2]))   // not MainActor: main is blocked waiting for this

@@ -101,6 +101,28 @@ Open the menu bar icon → **Settings…** (⌘,):
 - **Apps:** per-app overrides. Add an app, then switch on just the buttons or gestures that should behave differently in it.
 - **Vocabulary:** words the recogniser should favour, one per line.
 
+## Moving settings to another Mac
+
+In Settings, **Export…** saves everything (buttons, gestures, per-app overrides, vocabulary, dictation and touchpad options) to one readable JSON file. On the other Mac, **Import…** that file. VoiceRemote:
+
+- rejects files that aren't VoiceRemote settings, or that are damaged, and says why;
+- lists what will change and asks before replacing anything;
+- backs up your current settings first, to `~/.config/voiceremote/config.backup-<date>.json` (it keeps the newest 10). To undo an import, import that backup.
+
+If the imported language differs, macOS downloads that language's on-device speech model. The capture daemon setup (`sudo ./scripts/setup-capture.sh`) is per-Mac and isn't part of the settings file.
+
+From the command line, these are useful for scripts or checking a file before importing:
+
+```bash
+VoiceRemote --export-settings <file>
+```
+
+```bash
+VoiceRemote --check-import <file>
+```
+
+The binary is at `~/Applications/VoiceRemote.app/Contents/MacOS/VoiceRemote`. The second command validates the file and lists what it would change, without writing anything.
+
 ## Configuration file
 
 Settings are stored in `~/.config/voiceremote/config.json`. The Settings window writes it, and the app reloads it automatically when you edit it by hand. Errors show in the menu and in Settings, and the previous settings stay active.
