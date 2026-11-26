@@ -9,6 +9,47 @@ Turns a 1st-generation Apple TV Siri Remote (A1513, also A1962) into a vibe-codi
 
 Everything runs locally: no cloud speech service, no network.
 
+## Quick start
+
+You need a Mac with **macOS 26** and a **1st-generation Siri Remote** (the black one with a glass touch surface on top, model A1513 or A1962). No Xcode and no Homebrew are needed.
+
+```bash
+git clone https://github.com/lukajanicijevic-pathfindr/voiceremote.git
+```
+
+```bash
+cd voiceremote && ./install.sh
+```
+
+The installer asks before each optional step:
+
+- **Checks:** macOS version and Apple's Command Line Tools (it opens Apple's installer if they're missing).
+- **Signing:** offers to create a local signing certificate, so updates keep macOS's permissions.
+- **Install:** builds the app, puts it in `~/Applications`, and starts it. It can also start automatically when you log in.
+- **Remote:** checks that the remote is paired, and offers the optional remote-microphone setup.
+
+Then:
+
+1. **Pair the remote** if you haven't yet. Open System Settings → Bluetooth, hold the remote near the Mac and hold **Menu + Volume Up** for about 5 s, then click Connect. This unpairs it from an Apple TV; pair it back there the same way.
+2. **Allow Accessibility** when macOS asks, so the remote's buttons can type and paste.
+3. **Hold Siri, speak, let go.** Your words appear wherever you're typing.
+
+On first launch, Settings opens with a checklist showing what's left to do.
+
+**Talking into the remote itself (optional).** Without this step, dictation uses the Mac's microphone. To use the remote's own mic and its touchpad, download *Additional Tools for Xcode 26* from [developer.apple.com/download/all](https://developer.apple.com/download/all/?q=Additional%20Tools%20for%20Xcode) (free Apple account). Then run `./install.sh` again and choose the microphone setup. It finds PacketLogger in the download, asks for your password once, and restarts Bluetooth for you. [How it works](#how-it-works) and [Security and privacy](#security-and-privacy) explain why it needs this.
+
+**Update:**
+
+```bash
+git pull && ./install.sh
+```
+
+**Remove:**
+
+```bash
+./uninstall.sh
+```
+
 ## How it works
 
 ```
@@ -24,31 +65,21 @@ Siri Remote ──BLE──► bluetoothd ──► BTLEServer                  
 - **Buttons** arrive through IOHID as your normal user. VoiceRemote takes them exclusively, so macOS doesn't also act on them; for example, Play/Pause won't start Music.
 - **Microphone.** Holding Siri only *arms* the remote's mic. VoiceRemote then sends feature report `0x98 = 1`, the same non-persistent command an Apple TV sends, and the remote streams 20 ms Speex wideband frames at 16 kHz.
 - **Why a root daemon?** macOS hands the remote's audio and touch frames to Apple's own kernel drivers. No app API can read them, whether IOHID, CoreBluetooth, or even root IOHID. The only way in is the Bluetooth HCI trace, which Apple's PacketLogger can stream. `voiceremote-capture` runs PacketLogger and forwards only the remote's frames.
-- **Speech.** Frames are decoded with libspeex (statically linked) and transcribed with Apple's on-device `SpeechAnalyzer` / `SpeechTranscriber` (macOS 26).
+- **Speech.** Frames are decoded with the Speex 1.2.1 codec, which is bundled as source in `Sources/CSpeex/libspeex` (BSD licence). They're then transcribed with Apple's on-device `SpeechAnalyzer` / `SpeechTranscriber` (macOS 26).
 - **Fallback.** If the capture daemon isn't running, dictation uses the Mac's microphone instead.
 
-## Setup
+### Manual setup (what `install.sh` does)
 
-Requirements: macOS 26, Xcode Command Line Tools (`swift`), Homebrew.
-
-1. **Pair the remote.** Open System Settings → Bluetooth, hold the remote near the Mac and hold **Menu + Volume Up** for about 5 s, then click Connect. This unpairs it from your Apple TV; re-pair it there the same way.
-2. **Build and install the app:**
+1. Build and install the app:
    ```bash
-   brew install speex
    ./scripts/build.sh --install
    ```
-   This installs `~/Applications/VoiceRemote.app` and launches it as a menu bar icon.
-3. **Grant Accessibility** when prompted (System Settings → Privacy & Security → Accessibility). It's needed to send keystrokes and paste text.
-4. **Remote mic + touchpad** (needs admin):
-   1. Download *Additional Tools for Xcode 26* from developer.apple.com/download/all and copy `Hardware/PacketLogger.app` into `/Applications`.
-   2. Run `sudo ./scripts/setup-capture.sh`. The script header lists every change it makes.
-   3. Restart bluetoothd once. It only reads the trace setting at startup; a reboot also works.
-      ```bash
-      sudo pkill bluetoothd
-      ```
-5. Menu bar icon → **Launch at Login**.
-
-The menu shows whether the remote is connected, which microphone is in use, and the speech model status.
+   This signs with "VoiceRemote Local Signing" if that certificate exists (`./scripts/make-signing-cert.sh` creates it), and ad-hoc otherwise.
+2. Optional remote mic and touchpad. With `PacketLogger.app` in `/Applications`:
+   ```bash
+   sudo ./scripts/setup-capture.sh
+   ```
+   The script header lists every change it makes. At the end it offers to restart Bluetooth, which is needed once.
 
 ## Default controls
 
@@ -179,17 +210,17 @@ Only the **Siri** button can use the remote's own mic, because the remote stream
 
 ## Rebuilding
 
+`./install.sh` rebuilds and reinstalls. For quick iterations while developing:
+
 ```bash
 ./scripts/build.sh --install
 ```
 
-By default the app is ad-hoc signed, so **macOS forgets the Accessibility grant after every rebuild**. In System Settings → Privacy & Security → Accessibility, remove VoiceRemote (−) and add it again.
-
-To stop this, create a signing certificate once. In Keychain Access, choose Certificate Assistant → Create a Certificate…, name it `VoiceRemote Local Signing`, set Identity Type to Self-Signed Root and Certificate Type to Code Signing. `scripts/build.sh` picks it up automatically (or set `VOICEREMOTE_SIGN_IDENTITY`). After one last re-grant, rebuilds keep the permission.
+Builds are signed with your "VoiceRemote Local Signing" certificate if it exists, so macOS keeps VoiceRemote's Accessibility permission across rebuilds. The installer offers to create it, or run `./scripts/make-signing-cert.sh` (or set `VOICEREMOTE_SIGN_IDENTITY`). Without a certificate the app is ad-hoc signed. In that case, after each rebuild, remove VoiceRemote (−) in System Settings → Privacy & Security → Accessibility and add it again.
 
 If you change `Sources/voiceremote-capture`, re-run `sudo ./scripts/setup-capture.sh`. It's idempotent and keeps the original backup state.
 
-Protocol self-checks: `swift run selftest`.
+Protocol self-checks: `swift run selftest`. Settings save/load check: `VoiceRemote --config-roundtrip ~/.config/voiceremote/config.json`.
 
 The app icon is drawn in code by `scripts/make-icon.swift`, with no image assets. There are three colourways: `paper` (the one in use), `midnight` and `ember`. To regenerate `Resources/AppIcon.icns`:
 
@@ -197,17 +228,23 @@ The app icon is drawn in code by `scripts/make-icon.swift`, with no image assets
 swiftc -O scripts/make-icon.swift -o .build/make-icon && .build/make-icon paper --icns Resources/AppIcon.icns
 ```
 
-## Turning capture off / uninstalling
+## Uninstalling
+
+```bash
+./uninstall.sh
+```
+
+This removes the app and its login item. It then asks before each of the rest:
+
+- the remote-microphone setup: daemon, Apple's PacketLoggerHelper (if setup installed it), the Bluetooth debug preferences (restored from backup) and the NVRAM flag, then a Bluetooth restart;
+- your settings and log;
+- the signing certificate.
+
+To turn off only the remote-microphone capture:
 
 ```bash
 sudo ./scripts/uninstall-capture.sh
 ```
-
-```bash
-sudo pkill bluetoothd
-```
-
-The first command removes the daemon and Apple's PacketLoggerHelper (if setup installed it), restores the Bluetooth debug preferences from backup, and clears the NVRAM flag. The second makes bluetoothd drop tracing. To remove the app: quit it, then delete `~/Applications/VoiceRemote.app` and `~/.config/voiceremote`.
 
 ## Security and privacy
 

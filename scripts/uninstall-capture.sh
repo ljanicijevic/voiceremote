@@ -39,4 +39,8 @@ if [[ "$(get helper_loaded_by_us)" == 1 ]]; then /bin/launchctl bootout system/c
 
 /usr/bin/defaults delete com.apple.PacketLogger 'Last UsedPacket Priority Set' 2>/dev/null
 rm -rf "$STATE_DIR"
+if [[ -t 0 ]]; then
+  read "reply?Restart Bluetooth now so tracing switches off? Devices reconnect within seconds. [Y/n] " || reply=y
+  [[ ${reply:-y} == [Yy]* ]] && /usr/bin/pkill -x bluetoothd && echo "==> Bluetooth restarted"
+fi
 echo "Done. Bluetooth capture is fully disabled."

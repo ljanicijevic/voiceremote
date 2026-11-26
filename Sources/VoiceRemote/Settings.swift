@@ -208,18 +208,29 @@ struct GeneralTab: View {
     var body: some View {
         Form {
             Section("Status") {
-                StatusRow(ok: status.remoteConnected, text: status.remoteConnected ? "Siri Remote connected" : "Siri Remote not connected (press a button to wake it)")
-                StatusRow(ok: status.captureConnected, text: status.captureConnected ? "Remote mic and touchpad capture running" : "Remote mic capture not running (Mac mic is used)")
-                HStack {
-                    StatusRow(ok: status.accessibilityOK, text: status.accessibilityOK ? "Accessibility access granted" : "Accessibility access needed to send keys and text")
+                StatusRow(ok: status.remoteConnected,
+                          text: status.remoteConnected ? "Siri Remote connected" : "Siri Remote not connected",
+                          hint: "Asleep? Press any button. Not paired yet? Open System Settings › Bluetooth, hold the remote near the Mac and hold Menu + Volume Up for 5 seconds, then click Connect.") {
+                    if !status.remoteConnected {
+                        Button("Open Bluetooth Settings") {
+                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings")!)
+                        }
+                    }
+                }
+                StatusRow(ok: status.accessibilityOK,
+                          text: status.accessibilityOK ? "Accessibility access granted" : "Accessibility access needed",
+                          hint: "Lets the remote's buttons type and paste. Turn VoiceRemote on in the list that opens.") {
                     if !status.accessibilityOK {
-                        Spacer()
                         Button("Open Privacy Settings") {
                             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
                         }
                     }
                 }
-                StatusRow(ok: status.speechStatus.contains("on-device"), text: "Speech model: \(status.speechStatus)")
+                StatusRow(ok: status.speechStatus.contains("on-device"), text: "Speech model: \(status.speechStatus)",
+                          hint: "Downloaded automatically by macOS the first time; dictation works once it's installed.") { EmptyView() }
+                StatusRow(ok: status.captureConnected, optional: true,
+                          text: status.captureConnected ? "Remote mic and touchpad: on" : "Remote mic and touchpad: not set up (optional)",
+                          hint: "Dictation uses the Mac's mic until then. To talk into the remote and use its touchpad, run ./install.sh again from the VoiceRemote folder and choose the microphone setup.") { EmptyView() }
             }
 
             Section {
@@ -283,14 +294,29 @@ struct GeneralTab: View {
     }
 }
 
-struct StatusRow: View {
+/// One checklist row: a green tick when done; otherwise what to do about it, plus an optional button.
+struct StatusRow<Accessory: View>: View {
     let ok: Bool
+    var optional = false
     let text: String
+    var hint: String = ""
+    @ViewBuilder var accessory: () -> Accessory
+
     var body: some View {
-        Label {
-            Text(text)
-        } icon: {
-            Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(ok ? .green : .orange)
+        HStack(alignment: .top) {
+            Label {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(text)
+                    if !ok && !hint.isEmpty {
+                        Text(hint).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            } icon: {
+                Image(systemName: ok ? "checkmark.circle.fill" : (optional ? "circle.dashed" : "exclamationmark.circle.fill"))
+                    .foregroundStyle(ok ? .green : (optional ? .secondary : .orange))
+            }
+            Spacer()
+            accessory()
         }
     }
 }
@@ -720,15 +746,15 @@ struct VocabularyTab: View {
 
 /// `VoiceRemote --snapshot-settings <dir>`: renders each tab to PNG (own window only; no screen recording needed).
 enum SettingsSnapshot {
-    static func run(to dir: String, useDefaults: Bool) {
+    static func run(to dir: String, useDefaults: Bool, fresh: Bool = false) {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let store = ConfigStore()
         let model = SettingsModel(store: store)
         if useDefaults { model.externalUpdate(ConfigStore.defaults) }   // in memory only; never saved
         let status = AppStatus()
-        status.remoteConnected = true; status.captureConnected = true; status.accessibilityOK = true
-        status.speechStatus = "en-US on-device"
+        status.remoteConnected = !fresh; status.captureConnected = !fresh; status.accessibilityOK = !fresh
+        status.speechStatus = fresh ? "downloading en-US…" : "en-US on-device"   // fresh: what a new install sees
         for tab in SettingsTab.allCases {
             let view = SettingsView(model: model, status: status, tab: tab,
                                     appSelection: tab == .apps ? model.config.apps.keys.sorted().first : nil)

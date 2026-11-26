@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import RemoteProtocol
+import ServiceManagement
 
 setvbuf(stdout, nil, _IOLBF, 0)
 let args = CommandLine.arguments
@@ -34,6 +35,17 @@ func runCLI() async -> Int32? {
         print(failures == 0 ? "action round-trips OK" : "\(failures) action round-trip failures")
         if args.contains("--print") { print(String(decoding: encoded, as: UTF8.self)) }
         return first == second && failures == 0 ? 0 : 1
+    }
+    if args.contains("--login-item-status") {
+        print(SMAppService.mainApp.status == .enabled ? "enabled" : "disabled")
+        return 0
+    }
+    if let i = args.firstIndex(of: "--login-item"), args.count > i + 1 {
+        do {
+            if args[i + 1] == "on" { try SMAppService.mainApp.register() } else { try await SMAppService.mainApp.unregister() }
+            print(SMAppService.mainApp.status == .enabled ? "enabled" : "disabled")
+            return 0
+        } catch { print("failed: \(error.localizedDescription)"); return 1 }
     }
     if let i = args.firstIndex(of: "--export-settings"), args.count > i + 1 {
         do { try SettingsTransfer.export(ConfigStore().config, to: URL(fileURLWithPath: args[i + 1])); print("exported") }
@@ -85,7 +97,7 @@ func runCLI() async -> Int32? {
 }
 
 if let i = args.firstIndex(of: "--snapshot-settings"), args.count > i + 1 {
-    SettingsSnapshot.run(to: args[i + 1], useDefaults: args.contains("--snapshot-defaults"))
+    SettingsSnapshot.run(to: args[i + 1], useDefaults: args.contains("--snapshot-defaults"), fresh: args.contains("--snapshot-fresh"))
     exit(0)
 }
 

@@ -38,7 +38,7 @@ IDENTITY="${VOICEREMOTE_SIGN_IDENTITY:-}"
 if [[ -z "$IDENTITY" ]] && security find-identity -p codesigning 2>/dev/null | grep -q '"VoiceRemote Local Signing"'; then
   IDENTITY="VoiceRemote Local Signing"
 fi
-codesign --force --sign "${IDENTITY:--}" "$APP"
+if ! signed=$(codesign --force --sign "${IDENTITY:--}" "$APP" 2>&1); then print -r -- "$signed"; exit 1; fi
 echo "Built $APP (signed: ${IDENTITY:-ad-hoc, so re-grant Accessibility after installing})"
 
 if [[ "${1:-}" == "--install" ]]; then

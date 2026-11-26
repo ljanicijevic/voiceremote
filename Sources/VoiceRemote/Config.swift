@@ -355,11 +355,15 @@ final class ConfigStore {
     private var modified: Date?
     private var timer: Timer?
 
+    /// True when this launch created config.json, i.e. VoiceRemote's first run on this Mac.
+    private(set) var isFirstRun = false
+
     init() {
         let dir = Self.url.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         if !FileManager.default.fileExists(atPath: Self.url.path) {
             try? Config.defaultJSON.write(to: Self.url, atomically: true, encoding: .utf8)
+            isFirstRun = true
         }
         load()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.reloadIfChanged() }

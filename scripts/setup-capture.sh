@@ -73,6 +73,8 @@ if ! /bin/launchctl print system/com.apple.bluetooth.PacketLoggerHelper >/dev/nu
 fi
 
 say "2/5 Bluetooth HCI tracing"
+tracing_was_on=0
+/usr/bin/defaults read "${DEBUG_PLIST%.plist}" HCITraces 2>/dev/null | grep -q 'StackDebugEnabled = 1' && tracing_was_on=1
 if [[ -e "$DEBUG_PLIST" ]]; then
   [[ -e "$STATE_DIR/MobileBluetooth.debug.backup.plist" ]] || cp -p "$DEBUG_PLIST" "$STATE_DIR/MobileBluetooth.debug.backup.plist"
   record debug_plist_existed 1
@@ -119,5 +121,18 @@ if [[ -S /var/run/voiceremote/capture.sock ]]; then
   say "Done. Capture socket is up: /var/run/voiceremote/capture.sock"
 else
   echo "Daemon installed but the socket is not up yet; see /var/log/voiceremote-capture.log"
+fi
+# bluetoothd reads the tracing setting only when it starts.
+if (( ! tracing_was_on )); then
+  if [[ -t 0 ]]; then
+    read "reply?Restart Bluetooth now so the change takes effect? Devices reconnect within seconds; press a remote button to wake it. [Y/n] " || reply=y
+  else
+    reply=n
+  fi
+  if [[ ${reply:-y} == [Yy]* ]]; then
+    /usr/bin/pkill -x bluetoothd && say "Bluetooth restarted"
+  else
+    echo "Restart Bluetooth before using the remote mic: sudo pkill bluetoothd (or reboot)."
+  fi
 fi
 echo "To undo everything: sudo ./scripts/uninstall-capture.sh"

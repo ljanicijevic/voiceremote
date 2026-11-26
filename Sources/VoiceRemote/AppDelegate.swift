@@ -133,6 +133,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         checkAccessibility(prompt: true)
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.checkAccessibility(prompt: false) }
         Task { await self.prepareSpeech() }
+        if store.isFirstRun {
+            // First launch on this Mac: show the setup checklist.
+            Log.info("first run: opening Settings")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self else { return }
+                self.settingsWindow.show(model: self.settingsModel, status: self.status)
+            }
+        }
     }
 
     private func apply(_ cfg: Config) {

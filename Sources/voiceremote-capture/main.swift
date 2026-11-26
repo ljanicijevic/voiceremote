@@ -38,7 +38,7 @@ while let a = it.next() {
 }
 guard getuid() == 0 || fakeFrames else { log("must run as root"); exit(77) }
 
-func appleSigned(_ path: String) -> Bool {
+@Sendable func appleSigned(_ path: String) -> Bool {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
     p.arguments = ["--verify", "--strict", "-R=identifier \"com.apple.packetlogger\" and anchor apple", path]
@@ -66,7 +66,7 @@ func broadcast(_ value: [UInt8]) {
     }
 }
 
-func dropClient(_ fd: Int32, reason: String) {
+@Sendable func dropClient(_ fd: Int32, reason: String) {
     guard let src = clients.removeValue(forKey: fd) else { return }
     src.cancel()
     log("client \(fd) disconnected (\(reason)); \(clients.count) left")
