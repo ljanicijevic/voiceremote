@@ -149,14 +149,60 @@ func startLogger() {
 
 func stopLogger() {
     wantRunning = false
-    guard let p = logger else { return }
+    guard logger != nil else { return }
     log("stopping packetlogger")
+    killLogger()
+}
+
+/// Kills the running PacketLogger; if `wantRunning` is still set, its termination handler starts a new one.
+@Sendable func killLogger() {
+    guard let p = logger else { return }
     kill(p.processIdentifier, SIGTERM)
     // `script` forwards the signal; make sure the child is gone too.
     let killer = Process()
     killer.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
     killer.arguments = ["-f", "\(packetLogger) convert"]
     try? killer.run()
+}
+
+// MARK: - bluetoothd watch
+// PacketLogger's live trace comes from bluetoothd. When bluetoothd restarts (Bluetooth toggled, a crash,
+// `pkill bluetoothd`, some wake-ups), the running PacketLogger stays alive but never prints another line,
+// so touch and mic frames stop silently. Watch bluetoothd's pid and start a fresh PacketLogger when it changes.
+var bluetoothdPid: pid_t?
+var bluetoothdWatch: DispatchSourceProcess?
+
+@Sendable func currentBluetoothdPid() -> pid_t? {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+    p.arguments = ["-x", "bluetoothd"]
+    let out = Pipe()
+    p.standardOutput = out; p.standardError = FileHandle.nullDevice
+    do { try p.run() } catch { return nil }
+    let data = out.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    return String(data: data, encoding: .utf8)?.split(separator: "\n").first.flatMap { pid_t($0) }
+}
+
+/// Runs on `queue`. Event-driven via the exit of bluetoothd; the stats timer also calls it as a fallback.
+func checkBluetoothd() {
+    guard let pid = currentBluetoothdPid() else {
+        bluetoothdWatch?.cancel(); bluetoothdWatch = nil
+        queue.asyncAfter(deadline: .now() + 1) { checkBluetoothd() }   // between exit and relaunch
+        return
+    }
+    guard pid != bluetoothdPid || bluetoothdWatch == nil else { return }
+    if let old = bluetoothdPid, old != pid, logger != nil {
+        log("bluetoothd restarted (pid \(old) -> \(pid)); restarting packetlogger")
+        restartDelay = 2          // give the new bluetoothd a moment before attaching
+        killLogger()
+    }
+    bluetoothdPid = pid
+    bluetoothdWatch?.cancel()
+    let src = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
+    src.setEventHandler { checkBluetoothd() }
+    src.resume()
+    bluetoothdWatch = src
 }
 
 func scheduleIdleStop() {
@@ -217,11 +263,13 @@ for sig in [SIGTERM, SIGINT] {
 }
 
 queue.async {
+    if !fakeFrames { checkBluetoothd() }
     if dumpToStdout { startLogger() } else { startServer() }
 }
 let stats = DispatchSource.makeTimerSource(queue: queue)
 stats.schedule(deadline: .now() + 60, repeating: 60)
 stats.setEventHandler {
+    if !fakeFrames { checkBluetoothd() }
     if logger != nil { log("stats: \(lines) lines, \(aclFrames) L2CAP frames, \(forwarded) remote frames forwarded") }
 }
 stats.resume()
